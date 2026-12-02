@@ -98,7 +98,13 @@ make dropin               # pin rootless Docker data-root
 ```
 
 The script ends with what's left to do on that host. The API host also needs
-Valkey, and the script lists the steps for it.
+Valkey, and the script lists the steps for it. `make firewall` on the API host
+also limits the API, dashboard and Valkey ports to loopback, the LAN and the
+tailnet (`deployment/lan-build-firewall-api.nft`).
+
+Then give Valkey passwords, with its own user for the API and for each worker
+host: `sudo sh deployment/valkey-auth.sh worker` on each worker host, then the
+`server` command it prints on the API host (the script's header has the steps).
 
 **2. Start the services.** On arch-server, the API and the dashboard:
 
@@ -298,8 +304,8 @@ buildctl logs <job-id> [--follow]        # logs; --follow streams new output
 buildctl list                            # your recent builds
 buildctl cancel <job-id>                 # cancel a build (stops it if running)
 buildctl artifacts <job-id>              # list artifacts
-                    [--download]         #   download the artifact archive
-                    [--extract <dir>]    #   extract into a local directory
+                    [--download <file>]  #   save them all as one zip
+                    [--extract <dir>]    #   unpack them into a local directory
 ```
 
 `buildctl init` works offline. It picks the toolchain from manifest files
@@ -344,17 +350,48 @@ resources:
   memory: 6g
 ```
 
-Files a build writes to `/output` are collected as its artifacts. A
-configuration's commands run instead of `commands:`.
+Files a build writes to `/output` are collected as its artifacts, and so are
+the files `artifacts:` lists. A configuration's commands run instead of
+`commands:`.
+
+[docs/build-file.md](docs/build-file.md) is the full reference: every key
+and its default, how the commands run, what the build's container provides,
+and when a mistake is caught.
 
 `examples/` holds one hello-world project per language (Python, Node, Rust,
-Go, C, Ruby, Java, Haskell) as flat, submit-ready zips:
+Go, C, Ruby, Java, Haskell), each showing a different option of this file:
+configurations, resources, network, packages, directory and artifacts. Each
+also comes as a flat, submit-ready zip:
 
 ```sh
 buildctl submit examples/python-hello-world.zip
 ```
 
 See `examples/README.md` for the layout and submission flow.
+
+### Artifacts
+
+```yaml
+artifacts:
+  - target/release/ray-tracer
+  - dist                     # a folder: every file in it
+  - "build/**/*.so"          # ** is any number of folders
+```
+
+Files the build leaves in the workspace, to keep as artifacts as well as
+what's in `/output`, so a build can leave its files where its tools put them.
+The paths are relative to the folder the commands run in (`/workspace`, or
+`/workspace/<directory>`), with `/` between folders; absolute paths and `..`
+are refused at submit. `*`, `?` and `[…]` match within a name and `**` any
+number of folders. Quote a pattern that starts with `*`, which YAML would
+otherwise read as an alias.
+
+The worker collects them when the build ends, as it does `/output`, failed or
+not. Each keeps its path from that folder as its name (`dist/app.tar.gz`).
+Symlinks, and anything reached through one, are skipped. When `/output` has a
+file by the same name, that one is kept. At most 1,000 files come from these
+paths. A path that matches nothing gets a line in the build log; it doesn't
+fail the build. Files in `/tmp` are gone by then.
 
 ### Directory
 
@@ -486,7 +523,7 @@ Key settings:
 | `LAN_BUILD_WEB_PORT` | 8081 | dashboard listen port (the API redirects browsers there) |
 | `LAN_BUILD_WEB_URL` | unset | dashboard URL to redirect to instead, e.g. behind a proxy |
 | `LAN_BUILD_STORAGE_DIR` | `/var/lib/lan-build-server` | uploads/artifacts/logs/database |
-| `LAN_BUILD_QUEUE_URL` | `redis://127.0.0.1:6379/0` | Valkey connection |
+| `LAN_BUILD_QUEUE_URL` | `redis://127.0.0.1:6379/0` | Valkey connection, as `redis://user:password@host:6379/0` with the host's own user (`deployment/valkey-auth.sh`) |
 | `LAN_BUILD_MAX_UPLOAD_BYTES` | 2 GiB | upload size limit |
 | `LAN_BUILD_BUILD_TIMEOUT_SECONDS` | 3600 | per-build timeout (set it on the API and every worker) |
 | `LAN_BUILD_MAX_EXTRACT_BYTES` | 8 GiB | what an upload may unpack to on a worker |
@@ -509,6 +546,7 @@ for the memory the worker gives builds instead of the host's RAM less 1 GiB.
 | Build failed | `buildctl logs <job-id>`: the failure reason is recorded on the job |
 | Artifacts missing | Worker-side paths are worker-host paths; check worker logs and artifact upload |
 | Firewall blocks something | `sudo nft list table inet lan-build-server` |
+| Workers log `NOAUTH` or `WRONGPASS` | The worker host's Valkey user or password doesn't match the API host's `/etc/valkey/users.acl`: run `deployment/valkey-auth.sh` again (worker, then server) |
 | Builds fail on missing image | `docker images` on the host, and build it with `make image` |
 | `lan-build-api` says it can't write the database | Run it as the service user, `sudo -u buildapi …`; it prints the exact command |
 
