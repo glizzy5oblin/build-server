@@ -153,37 +153,42 @@ commands:
 
 How they run:
 
-- **In one `sh`, joined with `&&`.** The worker runs
-  `sh -c 'cmd1 && cmd2 && …'`. The first command that exits non-zero stops
-  the build, and the build fails with that exit code.
+- **One at a time, stopping at the first failure.** The first command that
+  exits non-zero ends the build, which fails with that exit code, and the
+  commands after it don't run.
 - **In one shell.** A `cd`, an `export` or a variable carries on to the
   commands after it.
-- **As shell syntax.** Pipes, redirection, globs, `$VAR` and `$(…)` work. It
-  is `sh` (Debian's dash), not bash, so bash features such as `[[ ]]` and
-  arrays are missing.
+- **As shell syntax.** Pipes, redirection, globs, `$VAR`, `$(…)` and here
+  documents work. It is `sh` (Debian's dash), not bash, so bash features such
+  as `[[ ]]` and arrays are missing.
 - **From `/workspace`**, the project as uploaded, or from
   `/workspace/<directory>` with [`directory`](#directory).
 - **Within a time limit**, one hour unless the server's admin set another.
   The build file can't change it. A build past it is stopped and marked
   TIMED_OUT.
 
-Because the commands are joined into one line, a command with its own `;`,
-`||`, `&`, line break or `#` comment changes what the rest of the line means:
+Each command stands on its own. A `;`, `||`, `&`, line break or `#` comment in
+one command can't change how the others run, so `make check || true` covers
+only `make check`, never a failure before it.
 
-| You write | The worker runs | What happens |
-|---|---|---|
-| `make` then `make check \|\| true` | `make && make check \|\| true && …` | when `make` fails, `true` rescues it and the build carries on |
-| `cd sub; make` | `… && cd sub; make && …` | `make` and everything after it run even when an earlier command failed |
-| `"make  # build it"` (quoted) | `make  # build it && …` | everything after the `#` is a shell comment, so no later command runs, and the build succeeds |
-| a `\|` block of several lines | `… && line1↵line2 && …` | a line break acts as `;`, as in the second row |
+A command's exit status is the one `sh` gives it. In a `;` list
+(`cd sub; make`) that is the last command's. A multi-line block runs like a
+script: a failing line doesn't stop it, and its status is the last line's.
+To stop at the first failing line, start the block with `set -e`, which then
+holds for the rest of the build too:
 
-Wrap such a command in braces, which keep it in the same shell:
-`{ make check || true; }`. Move anything longer into a script in the
-project, such as `sh ci/build.sh`, rather than a multi-line block. A
-` # note` after an unquoted command is a YAML comment, which YAML removes, so
-it's safe; inside quotes it becomes part of the command. YAML also needs quotes
-around a command that starts with a character such as `*`, `&`, `!`, `{`,
-`[`, `|`, `>`, `@`, `` ` `` or `%`, or that holds `: `.
+```yaml
+commands:
+  - |
+    set -e
+    ./autogen.sh
+    ./configure
+  - make
+```
+
+A ` # note` after an unquoted command is a YAML comment, which YAML removes.
+YAML also needs quotes around a command that starts with a character such as
+`*`, `&`, `!`, `{`, `[`, `|`, `>`, `@`, `` ` `` or `%`, or that holds `: `.
 
 When a configuration is in effect, `commands:` doesn't run.
 
@@ -292,9 +297,10 @@ network: download
   can reach the internet, but not the build server, your other machines or
   anything else on its host.
 
-To turn the network off, leave the key out. If you do write it, quote it:
-`network: "off"`. YAML reads a bare `off` as false, and the build is refused
-with `Unsupported network profile: False`. `buildctl init` writes it quoted.
+`network: off`, `network: "off"` and leaving the key out all mean no
+network. (YAML reads a bare `off` as false, which counts as `off` too.) A
+bare `on`, `yes` or `true` is refused, because `download` is the profile with
+network access.
 
 The network for installing [`packages`](#packages) is separate. Packages are
 always installed with network access, and the build itself still runs with its
