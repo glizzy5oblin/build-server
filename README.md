@@ -193,7 +193,7 @@ http://arch-server.local:8081/
 
 (Old `:8080` links still work: the API sends browsers to the dashboard.)
 
-Or from the CLI:
+Or from the CLI ([install buildctl](#buildctl) first):
 
 ```sh
 buildctl login                        # paste a token from Account → API tokens
@@ -411,6 +411,25 @@ submissions from everyone but admins, with the reason you give.
 
 ## buildctl
 
+Install it on Linux or macOS:
+
+```sh
+curl -fsSL https://github.com/glizzy5oblin/build-server/releases/latest/download/install.sh | sh
+```
+
+or on Windows, in PowerShell:
+
+```powershell
+irm https://github.com/glizzy5oblin/build-server/releases/latest/download/install.ps1 | iex
+```
+
+That's a standalone program, no Python needed, for Windows x64, macOS on Apple
+silicon and Linux x86-64 or arm64 (glibc 2.35+), or elsewhere `buildctl.pyz`,
+which runs on any Python 3.10+. Each is also on the
+[releases page](https://github.com/glizzy5oblin/build-server/releases/latest).
+Run the line again to update. Then make an API token under Account → API tokens
+and run `buildctl login`.
+
 ```sh
 buildctl login [--token T|-]             # store a token made on the dashboard
 buildctl whoami                          # who the stored token signs in as
@@ -457,9 +476,10 @@ A `.buildignore` there lists more paths to leave out of the upload, in
 ([client/buildctl/README.md](client/buildctl/README.md)).
 
 **Server address** resolution order: `--server` flag →
-`BUILDCTL_SERVER_URL` environment variable → `~/.buildctl/config.json` →
-`arch-server.local` (mDNS, works on the LAN). Away from the LAN, point it at
-arch-server's Tailscale address instead.
+`BUILDCTL_SERVER_URL` environment variable → `~/.buildctl/config.json` (which
+`buildctl --server <url> login` writes) → `https://build.hexc0de.online`. On the
+LAN, `buildctl --server http://arch-server.local:8080 login` uses the API's
+local address (mDNS) instead.
 
 ## The build file
 
